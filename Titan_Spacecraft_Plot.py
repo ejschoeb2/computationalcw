@@ -96,7 +96,7 @@ def state_deriv_spacecraft (t, z):
 
     return dz
 
-def solve_ivp (state_deriv, t0 , tmax , dt ,z0 ):
+def solve_ivp (state_deriv, t0 , tmax , dt ,z0, stop_condition=None):
     """
     Solve an initial value problem ( IVP ) for an ordinary differential equation ( ODE )
     Parameters
@@ -109,6 +109,10 @@ def solve_ivp (state_deriv, t0 , tmax , dt ,z0 ):
     Time step .
     z0 : numpy . ndarray
     Initial state vector
+    stop_condition : function, optional
+    Called as stop_condition(t, z) after every step, where z is the newest
+    state vector. If it returns True, the integration stops early.
+    If None (default), the integration always runs to tmax.
     Returns
     -------
     t : numpy . ndarray
@@ -116,23 +120,29 @@ def solve_ivp (state_deriv, t0 , tmax , dt ,z0 ):
     z : numpy . ndarray
     Solution as a matrix of state vectors .
     """
-    # Set initial conditions
-    t = np . array ([ t0 ])
-    z = z0
+    # Set initial conditions. Results are collected in Python lists, which are
+    # cheap to append to, and converted to arrays once at the end. (np.append
+    # copies the whole array every step, which is very slow for long runs.)
+    t_list = [t0]
+    z_list = [np.asarray(z0, dtype=float).flatten()]
+
     # Continue stepping until the end time is exceeded
-    n =0
-    while t[ n] <= tmax :
+    while t_list[-1] <= tmax :
 
         # Obtain next state vector using one step of Runge-Kutta method
-        znext = step_rk (state_deriv, t[n], dt, z[:,n])
+        znext = step_rk (state_deriv, t_list[-1], dt, z_list[-1])
 
-        # Increment by one time step and append to the time axis
-        t = np . append (t ,t [ -1]+ dt )
-       
-        # Append to the solution
-        znext = znext [: , np . newaxis ]
-        z = np . append (z , znext , axis =1)
-        n = n +1
+        # Increment by one time step and append to the time axis and solution
+        t_list.append(t_list[-1] + dt)
+        z_list.append(znext)
+
+        # Stop early if the caller's condition is met (e.g. atmosphere exit or impact)
+        if stop_condition is not None and stop_condition(t_list[-1], znext):
+            break
+
+    # Time axis, and solution with one column per time step (same shape as before)
+    t = np.array(t_list)
+    z = np.array(z_list).T
     return t , z
 
 def step_rk (state_deriv, t, dt, z):
@@ -148,37 +158,39 @@ def step_rk (state_deriv, t, dt, z):
     
     return znext
 
-# Start time , end time , and time step in seconds
-t0 = 0.0
-tmax = 30000.0
-dt = 1.0   
-# Initial position
-x0 = 12000e3       # m
-y0 = 2000e3        # m
-# Initial speed
-U0 = 6500.0        # m/s
-# Trial approach angle
-beta_deg = 4.875
-beta = np.radians(beta_deg)
-u0 = -U0 * np.cos(beta)
-v0 = U0 * np.sin(beta)
-# Initial state as a column vector
-z0 = np.array([[x0], [y0], [u0], [v0]])
+# Demo: only runs when this file is run directly, not when another file imports it
+if __name__ == "__main__":
+    # Start time , end time , and time step in seconds
+    t0 = 0.0
+    tmax = 30000.0
+    dt = 1.0
+    # Initial position
+    x0 = 12000e3       # m
+    y0 = 2000e3        # m
+    # Initial speed
+    U0 = 6500.0        # m/s
+    # Trial approach angle
+    beta_deg = 2
+    beta = np.radians(beta_deg)
+    u0 = -U0 * np.cos(beta)
+    v0 = U0 * np.sin(beta)
+    # Initial state as a column vector
+    z0 = np.array([[x0], [y0], [u0], [v0]])
 
-# Run the solver
-[t, z] = solve_ivp(state_deriv_spacecraft, t0, tmax, dt, z0,)
+    # Run the solver
+    [t, z] = solve_ivp(state_deriv_spacecraft, t0, tmax, dt, z0,)
 
-# Plot result
-plt.figure()
-# Spacecraft trajectory
-plt.plot(z[0, :] / 1000, z[1, :] / 1000, label="Spacecraft trajectory")
-# Titan surface
-theta = np.linspace(0, 2*np.pi, 500)
-plt.plot(R * np.cos(theta) / 1000, R * np.sin(theta) / 1000, color="black", label="Titan")
+    # Plot result
+    plt.figure()
+    # Spacecraft trajectory
+    plt.plot(z[0, :] / 1000, z[1, :] / 1000, label="Spacecraft trajectory")
+    # Titan surface
+    theta = np.linspace(0, 2*np.pi, 500)
+    plt.plot(R * np.cos(theta) / 1000, R * np.sin(theta) / 1000, color="black", label="Titan")
 
-plt.xlabel("x, km")
-plt.ylabel("y, km")
-plt.axis("equal")
-plt.grid()
-plt.legend()
-plt.show()
+    plt.xlabel("x, km")
+    plt.ylabel("y, km")
+    plt.axis("equal")
+    plt.grid()
+    plt.legend()
+    plt.show()
