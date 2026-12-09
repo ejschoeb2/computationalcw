@@ -1,0 +1,412 @@
+"""
+Circularisation extension for the Titan aerocapture model.
+
+The spacecraft is simulated through its first atmospheric pass and
+up to its first apoapsis. An instantaneous prograde burn is then
+applied to place the spacecraft into a circular orbit.
+"""
+
+import numpy as np
+import matplotlib.pyplot as plt
+
+from Titan_spacecraft_Plot import (G, M, R, state_deriv_spacecraft, solve_ivp)
+
+from find_beta import (find_beta, initial_state, ATMOSPHERE_TOP, DT)
+
+# ------------------------------------------------------------------
+# Simulation settings
+# ------------------------------------------------------------------
+
+# Long enough to reach the first apoapsis
+T_MAX_APOAPSIS = 50000.0
+
+# Number of circular orbits to plot after the burn
+NUMBER_OF_ORBITS = 1.1
+
+# Titan gravitational parameter
+MU = G * M
+
+# ------------------------------------------------------------------
+# Circularisation calculation
+# ------------------------------------------------------------------
+
+def find_first_apoapsis(z):
+    """
+    Return the index of the first local maximum in
+    Titan-centred radius.
+    """
+
+    radius = np.hypot(
+        z[0, :],
+        z[1, :])
+
+    for i in range(1, len(radius) - 1):
+
+        if (
+            radius[i] > radius[i - 1]
+            and radius[i] >= radius[i + 1]
+        ):
+            return i
+
+    return None
+
+def circularisation_state(z_apo):
+    """
+    Calculate the state immediately after an instantaneous
+    circularisation burn at apoapsis.
+
+    Parameters
+    ----------
+    z_apo : numpy.ndarray
+        State at apoapsis [x, y, u, v].
+
+    Returns
+    -------
+    z_after : numpy.ndarray
+        Post-burn state as a column vector.
+    results : dict
+        Circularisation radius, altitude, speeds, delta-V and
+        radial velocity before the burn.
+    """
+
+    # State immediately before the burn
+    x_apo, y_apo, u_apo, v_apo = z_apo
+
+    # Radius and speed before the burn
+    r_apo = np.hypot(x_apo, y_apo)
+    speed_before = np.hypot(u_apo, v_apo)
+
+    # Circular speed at the apoapsis radius
+    circular_speed = np.sqrt(MU / r_apo)
+
+    # Determine the direction of the current orbit
+    specific_angular_momentum = (
+        x_apo * v_apo
+        - y_apo * u_apo
+    )
+
+    orbit_direction = np.sign(
+        specific_angular_momentum
+    )
+
+    if orbit_direction == 0:
+        raise RuntimeError(
+            "Orbital direction could not be determined."
+        )
+
+    # Unit vector tangential to the orbit
+    #
+    # For anticlockwise motion:
+    # tangent = [-y/r, x/r]
+    #
+    # Multiplication by orbit_direction also handles clockwise motion.
+    tangent_x = orbit_direction * (-y_apo / r_apo)
+    tangent_y = orbit_direction * (x_apo / r_apo)
+
+    # Circular velocity components after the burn
+    u_after = circular_speed * tangent_x
+    v_after = circular_speed * tangent_y
+
+    # Change in velocity caused by the burn
+    delta_u = u_after - u_apo
+    delta_v = v_after - v_apo
+    delta_v_total = np.hypot(delta_u, delta_v)
+
+    # Radial velocity before the burn
+    radial_velocity = (
+        x_apo * u_apo
+        + y_apo * v_apo
+    ) / r_apo
+
+    # Post-burn state
+    z_after = np.array([
+        [x_apo],
+        [y_apo],
+        [u_after],
+        [v_after]
+    ])
+
+    results = {
+        "radius": r_apo,
+        "altitude": r_apo - R,
+        "speed_before": speed_before,
+        "circular_speed": circular_speed,
+        "delta_u": delta_u,
+        "delta_v": delta_v,
+        "delta_v_total": delta_v_total,
+        "radial_velocity_before": radial_velocity,
+        "angular_momentum": specific_angular_momentum
+    }
+
+    return z_after, results
+
+
+# ------------------------------------------------------------------
+# Main program
+# ------------------------------------------------------------------
+
+if __name__ == "__main__":
+
+    # --------------------------------------------------------------
+    # 1. Find the required approach angle
+    # --------------------------------------------------------------
+
+    beta, secant_history = find_beta(
+        4.87,
+        4.89
+    )
+
+    print(
+        f"Required approach angle: "
+        f"{beta:.5f} deg"
+    )
+
+    # --------------------------------------------------------------
+    # 2. Simulate the aerocapture trajectory
+    # --------------------------------------------------------------
+
+    t_before, z_before = solve_ivp(
+        state_deriv_spacecraft,
+        0.0,
+        T_MAX_APOAPSIS,
+        DT,
+        initial_state(beta)
+    )
+
+    # --------------------------------------------------------------
+    # 3. Locate the first apoapsis
+    # --------------------------------------------------------------
+
+    apo_index = find_first_apoapsis(
+        z_before
+    )
+
+    if apo_index is None:
+        raise RuntimeError(
+            "No apoapsis was detected. "
+            "Increase T_MAX_APOAPSIS."
+        )
+
+    # Retain only the trajectory up to apoapsis
+    t_before = t_before[:apo_index + 1]
+    z_before = z_before[:, :apo_index + 1]
+
+    # Complete state at apoapsis
+    z_apo = z_before[:, -1]
+
+    # --------------------------------------------------------------
+    # 4. Calculate and apply the circularisation burn
+    # --------------------------------------------------------------
+
+    z_after_burn, burn = circularisation_state(
+        z_apo
+    )
+
+    # Circular orbital period
+    orbital_period = (
+        2.0
+        * np.pi
+        * np.sqrt(burn["radius"]**3 / MU)
+    )
+
+    # --------------------------------------------------------------
+    # 5. Integrate the circular orbit after the burn
+    # --------------------------------------------------------------
+
+    t_after, z_after = solve_ivp(
+        state_deriv_spacecraft,
+        0.0,
+        NUMBER_OF_ORBITS * orbital_period,
+        DT,
+        z_after_burn
+    )
+
+    # Give the post-burn times the same time origin as the first part
+    t_after_absolute = (
+        t_before[-1] + t_after
+    )
+
+    # --------------------------------------------------------------
+    # 6. Check the post-burn orbit
+    # --------------------------------------------------------------
+
+    radius_after = np.hypot(
+        z_after[0, :],
+        z_after[1, :]
+    )
+
+    altitude_after = radius_after - R
+
+    altitude_variation = (
+        altitude_after.max()
+        - altitude_after.min()
+    )
+
+    # --------------------------------------------------------------
+    # 7. Print the results
+    # --------------------------------------------------------------
+
+    print(
+        f"Apoapsis time: "
+        f"{t_before[-1]:.1f} s"
+    )
+
+    print(
+        f"Apoapsis altitude: "
+        f"{burn['altitude'] / 1e3:.3f} km"
+    )
+
+    print(
+        f"Radial velocity at selected apoapsis: "
+        f"{burn['radial_velocity_before']:.6f} m/s"
+    )
+
+    print(
+        f"Speed before burn: "
+        f"{burn['speed_before']:.3f} m/s"
+    )
+
+    print(
+        f"Required circular speed: "
+        f"{burn['circular_speed']:.3f} m/s"
+    )
+
+    print(
+        f"Change in x velocity: "
+        f"{burn['delta_u']:.3f} m/s"
+    )
+
+    print(
+        f"Change in y velocity: "
+        f"{burn['delta_v']:.3f} m/s"
+    )
+
+    print(
+        f"Circularisation delta-V: "
+        f"{burn['delta_v_total']:.3f} m/s"
+    )
+
+    print(
+        f"Circular orbital period: "
+        f"{orbital_period:.1f} s "
+        f"({orbital_period / 3600:.3f} h)"
+    )
+
+    print(
+        f"Minimum post-burn altitude: "
+        f"{altitude_after.min() / 1e3:.3f} km"
+    )
+
+    print(
+        f"Maximum post-burn altitude: "
+        f"{altitude_after.max() / 1e3:.3f} km"
+    )
+
+    print(
+        f"Numerical altitude variation: "
+        f"{altitude_variation:.3f} m"
+    )
+
+    # --------------------------------------------------------------
+    # 8. Plot the complete manoeuvre
+    # --------------------------------------------------------------
+
+    theta = np.linspace(
+        0.0,
+        2.0 * np.pi,
+        500
+    )
+
+    fig, ax = plt.subplots(
+        figsize=(8, 8)
+    )
+
+    # Titan
+    ax.fill(
+        R * np.cos(theta) / 1e3,
+        R * np.sin(theta) / 1e3,
+        color="tab:orange",
+        alpha=0.4,
+        label="Titan"
+    )
+
+    # Top of the supplied atmosphere
+    atmosphere_radius = (
+        R + ATMOSPHERE_TOP
+    )
+
+    ax.plot(
+        atmosphere_radius * np.cos(theta) / 1e3,
+        atmosphere_radius * np.sin(theta) / 1e3,
+        color="black",
+        linestyle="--",
+        linewidth=0.8,
+        label="Top of atmosphere"
+    )
+
+    # Aerocapture trajectory up to apoapsis
+    ax.plot(
+        z_before[0, :] / 1e3,
+        z_before[1, :] / 1e3,
+        color="tab:blue",
+        linewidth=1.2,
+        label="Aerocapture trajectory"
+    )
+
+    # Circular trajectory after the burn
+    ax.plot(
+        z_after[0, :] / 1e3,
+        z_after[1, :] / 1e3,
+        color="tab:green",
+        linewidth=1.5,
+        label="Post-burn circular orbit"
+    )
+
+    # Circularisation point
+    ax.plot(
+        z_before[0, -1] / 1e3,
+        z_before[1, -1] / 1e3,
+        marker="X",
+        linestyle="none",
+        color="tab:red",
+        markersize=10,
+        label="Circularisation burn"
+    )
+
+    # Initial spacecraft position
+    ax.plot(
+        z_before[0, 0] / 1e3,
+        z_before[1, 0] / 1e3,
+        marker="o",
+        linestyle="none",
+        color="tab:purple",
+        markersize=6,
+        label="Initial position"
+    )
+
+    ax.set_xlabel("x (km)")
+    ax.set_ylabel("y (km)")
+
+    ax.set_title(
+        "Titan aerocapture and apoapsis circularisation\n"
+        f"beta = {beta:.5f} deg, "
+        f"delta-V = {burn['delta_v_total']:.1f} m/s"
+    )
+
+    ax.set_aspect("equal")
+    ax.grid(True, alpha=0.3)
+    ax.legend(
+    loc="center left",
+    bbox_to_anchor=(1.02, 0.5),
+    fontsize=8
+)
+
+    fig.tight_layout()
+
+    # Optional: save a report-quality copy
+    fig.savefig(
+        "trajectory_circularisation.png",
+        dpi=300
+    )
+
+    plt.show()
