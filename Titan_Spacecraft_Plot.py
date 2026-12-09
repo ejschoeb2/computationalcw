@@ -180,6 +180,42 @@ if __name__ == "__main__":
     # Run the solver
     [t, z] = solve_ivp(state_deriv_spacecraft, t0, tmax, dt, z0,)
 
+ # Start of Velocity Finding
+    r = np.sqrt(z[0]**2 + z[1]**2)
+
+    radial_velocity = (z[0]*z[2] + z[1]*z[3]) / r
+
+    # Find apoapsis (radial velocity changes from positive to negative)
+     indices = np.where(
+    (radial_velocity[:-1] > 0) &
+    (radial_velocity[1:] <= 0)
+    )[0] 
+
+if len(indices) == 0:
+    print("Apoapsis not reached within simulation time.")
+else:
+    i = indices[0]
+
+    # Linear interpolation to estimate exact apoapsis
+    fraction = radial_velocity[i] / (
+        radial_velocity[i] - radial_velocity[i+1]
+    )
+
+    # Interpolate velocity components
+    u_apo = z[2, i] + fraction * (z[2, i+1] - z[2, i])
+    v_apo = z[3, i] + fraction * (z[3, i+1] - z[3, i])
+
+    # Calculate velocity magnitude
+    velocity_apo = np.sqrt(u_apo**2 + v_apo**2)
+
+    # Calculate apoapsis position and altitude
+    x_apo = z[0, i] + fraction * (z[0, i+1] - z[0, i])
+    y_apo = z[1, i] + fraction * (z[1, i+1] - z[1, i])
+
+    r_apo = np.sqrt(x_apo**2 + y_apo**2)
+    altitude_apo = r_apo - R
+# End of velocity Finding
+
     # Plot result
     plt.figure()
     # Spacecraft trajectory
