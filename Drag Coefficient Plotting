@@ -1,0 +1,61 @@
+import numpy as np
+import matplotlib.pyplot as plt
+
+data = np.loadtxt("titan_height_density.txt",skiprows=1)
+
+altitude_data = data[:, 0]
+density_data = data[:, 1]
+
+mass_nitrogen_molecule = float(4.65 * 10**-26) #kg
+kinetic_diameter_nitrogen_molecule = float(3.64*10**-12) #m
+characteristic_length_spacecraft = 2.111 #m
+
+def rho(h):
+    return np.interp(h, altitude_data, density_data)
+
+def mean_free_path(h):
+    return mass_nitrogen_molecule/(np.sqrt(2) * np.pi * (kinetic_diameter_nitrogen_molecule)**2 * rho(h))
+
+mfp = mean_free_path(altitude_data)
+
+knudsen = mfp/characteristic_length_spacecraft
+
+x = np.log10(knudsen)
+t = np.clip((x - np.log10(0.01)) / (np.log10(10) - np.log10(0.01)), 0, 1)
+cd = 1.2 + (2.425 - 1.2) * t
+
+fig, ax = plt.subplots() #plotting linear logarithmic Cd against altitude, all regimes.
+ax.plot(altitude_data, cd)                 
+ax.set_xlabel("Altitude (m)")
+ax.set_ylabel("Drag Coefficient")
+ax.set_xlim(0,2e6)
+plt.show() 
+
+fig, ax = plt.subplots() #plotting linear logarithmic Cd against altitude, transition regime.
+ax.plot(altitude_data, cd)                 
+ax.set_xlabel("Altitude (m)")
+ax.set_ylabel("Drag Coefficient")
+ax.set_xlim(0,0.6e6)
+plt.show() 
+
+drag_conntinuum = 1.2 #from brief
+drag_molecular = 2.425 #from source
+theta = np.pi*(1/3 + (1/6)*np.log10(knudsen))
+theta = np.clip(theta, 0.0, np.pi / 2)
+drag_current = drag_conntinuum + (drag_molecular-drag_conntinuum)*np.sin(theta)*np.sin(theta) 
+
+fig, ax = plt.subplots() #plotting sinusoidal Cd against altitude, all regimes.
+ax.plot(altitude_data, drag_current)                 
+ax.set_xlabel("Altitude (m)")
+ax.set_ylabel("Drag Coefficient")
+ax.set_xlim(0,2e6)
+plt.show()      
+
+fig, ax = plt.subplots() #plotting sinusoidal Cd against altitude, transitional regime.
+ax.plot(altitude_data, drag_current)                 
+ax.set_xlabel("Altitude (m)")
+ax.set_ylabel("Drag Coefficient")
+ax.set_xlim(0,0.6e6)
+plt.show()
+
+              
