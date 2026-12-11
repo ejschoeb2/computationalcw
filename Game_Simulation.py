@@ -405,6 +405,8 @@ def simulation():
     x = z[0, :]
     y = z[1, :]
 
+
+
     # Centre of screen (Titan location)
     cx = screen_width // 2
     cy = screen_height // 2
@@ -430,10 +432,10 @@ def simulation():
 
         # Check if the spacecraft has reached the end of the trajectory
         if i >= len(trajectory_points):
-            player_score = score(x, y, z, G, M, R)
+            length_trajectory = i
+            player_score = score(x, y, z, G, M, R, length_trajectory)
             update_score(player_score)
             display_scoreboard()
-
         # Draw complete trajectory
         pygame.draw.lines(screen,(0,255,0),False,trajectory_points,2)
 
@@ -450,11 +452,12 @@ def simulation():
         titan_rect = titan.get_rect(topleft=titan_pos)
         if spacecraft_rect.colliderect(titan_rect):
             collide = True
+            length_trajectory = i
             screen.blit(explosion, spacecraft_pos)
             draw_text("Collision with Titan!", (255, 0, 0), 200, 200, 40)
             pygame.display.flip()
             pygame.time.delay(2000)  # Delay to show the explosion and message
-            player_score = score(x, y, z, G, M, R)
+            player_score = score(x, y, z, G, M, R, length_trajectory)
             update_score(player_score)
             display_scoreboard()
         
@@ -468,23 +471,22 @@ def simulation():
         pygame.display.update()
 
 # function to calculate the score based on performance of the spacecraft trajectory
-def score(x, y, z, G, M, R):
+def score(x, y, z, G, M, R, length_trajectory):
     r_final = np.sqrt(x[-1]**2 + y[-1]**2)
     v_final = np.sqrt(
         z[2,-1]**2 +
         z[3,-1]**2)
-    
-    # Calculate the specific orbital energy
-    energy = v_final**2/2 - G*M/r_final
-    if np.min(np.sqrt(x**2 + y**2)) <= R:
+    print(length_trajectory)
+
+    if length_trajectory == 0:
         score = 0
-        result = "Crashed"
-    elif energy < 0:
-        score = 100
-        result = "Captured into orbit"
-    else:
+        result = "Crashed immediately"
+    elif length_trajectory < 1000:
         score = 50
-        result = "Flyby"
+        result = "Some Flight, but not enough"
+    else:
+        score = 100
+        result = "Good Flight"
     return score
 
 def atmospheric_profile(z):
